@@ -2225,7 +2225,14 @@
         }
         el.adminCatalogStatus.textContent = `Saved to Master Google Sheet (${res.masterSheetName || 'Marks Portal - Master Config'})!`;
       } catch (err) {
-        el.adminCatalogStatus.textContent = `Master Sheet save failed: ${err.message || err}`;
+        const msg = err && err.message ? err.message : String(err);
+        if (/expired|unauthorized/i.test(msg)) {
+          clearAdminSession();
+          el.adminCatalogStatus.textContent = 'Admin session expired (changes saved locally). Please sign in again to publish.';
+          handleAdminNavClick();
+        } else {
+          el.adminCatalogStatus.textContent = `Master Sheet save failed: ${msg}`;
+        }
       }
     } else {
       el.adminCatalogStatus.textContent = 'Configuration saved locally!';
