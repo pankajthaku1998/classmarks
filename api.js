@@ -10,7 +10,7 @@
   // OR in index.html (window.CLASSMARK_CONFIG.GOOGLE_SCRIPT_URL)
   // OR inside the Admin Dashboard -> Google Sheets & Admin Account.
   const DEFAULT_GOOGLE_SCRIPT_URL =
-    'https://script.google.com/macros/s/AKfycby84rD3xb8XS4-D0sQ8ZSJqC-O_a7S3vuVuTONmgDK64GZjppawEbILux3WtF_tmVjE0g/exec';
+    'https://script.google.com/macros/s/AKfycbwGLU-I9Xbsa8mkfz1O7oOhrt8nYVkOzfFyhEKVXZAEKbR3SlVqNVsCfkgp8_PtadK4IQ/exec';
 
   const CONFIG_STORAGE_KEY = 'classmark_config_v2';
 
