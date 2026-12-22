@@ -27,8 +27,7 @@
     requireSubjectPass: false
   };
 
-  const DEFAULT_GRADE_ONLY_OPTIONS = ['A+', 'A', 'B+', 'B', 'C', 'D'];
-  const GRADE_POINTS = { 'A+': 6, A: 5, 'B+': 4, B: 3, C: 2, D: 1 };
+  const DEFAULT_GRADE_ONLY_OPTIONS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'D'];
 
   const DEFAULT_CATALOG = {
     sessions: ['2025-2026', '2026-2027', '2027-2028', '2028-2029'],
@@ -209,6 +208,7 @@
     adminAddClassBtn: document.getElementById('adminAddClassBtn'),
     adminClassesList: document.getElementById('adminClassesList'),
     adminGradeOnlyClassesList: document.getElementById('adminGradeOnlyClassesList'),
+    adminGradeOnlyOptionsInput: document.getElementById('adminGradeOnlyOptionsInput'),
     adminDefaultMaxInput: document.getElementById('adminDefaultMaxInput'),
     gradingScaleEditor: document.getElementById('gradingScaleEditor'),
     requireSubjectPassCheckbox: document.getElementById('requireSubjectPassCheckbox'),
@@ -524,74 +524,28 @@
   }
 
   // -------------------------
-  // Backend Communication
+  // Backend Communication (via api.js)
   // -------------------------
   function getActiveGasUrl() {
+    if (window.ClassMarkAPI) {
+      return window.ClassMarkAPI.getScriptUrl();
+    }
     const adminUrl = (state.config.gasUrl || '').trim();
     if (adminUrl) return adminUrl;
     return String(HTML_CFG.GOOGLE_SCRIPT_URL || '').trim();
   }
 
   function isHostedInAppsScript() {
-    return typeof window.google !== 'undefined' &&
-      window.google.script &&
-      window.google.script.run;
+    return window.ClassMarkAPI
+      ? window.ClassMarkAPI.isHostedInAppsScript()
+      : (typeof window.google !== 'undefined' && window.google.script && window.google.script.run);
   }
 
   async function callBackend(action, payloadObj, overrideUrl) {
-    if (isHostedInAppsScript()) {
-      const fnMap = {
-        ping: 'doGet',
-        verifyAdmin: 'verifyAdminLogin',
-        verifyToken: 'isAdminTokenValid',
-        updateAdminCredentials: 'updateAdminCredentials',
-        saveMarks: 'saveClassMarks',
-        loadMarks: 'loadClassMarks',
-        listAllRecords: 'listAllRecords',
-        getConfig: 'getPortalConfig',
-        saveConfig: 'savePortalConfig'
-      };
-      const fnName = fnMap[action];
-      if (!fnName) throw new Error('Unsupported Apps Script action: ' + action);
-
-      return new Promise((resolve, reject) => {
-        const runner = window.google.script.run
-          .withSuccessHandler(resolve)
-          .withFailureHandler(reject);
-
-        if (action === 'listAllRecords' || action === 'getConfig') {
-          runner[fnName]();
-        } else if (action === 'verifyAdmin') {
-          runner[fnName](payloadObj.adminId, payloadObj.password);
-        } else if (action === 'verifyToken') {
-          runner.withSuccessHandler((valid) => resolve({ ok: true, valid }))[fnName](payloadObj.token);
-        } else if (action === 'saveConfig') {
-          runner[fnName](payloadObj.config, payloadObj.token);
-        } else if (action === 'ping') {
-          resolve({ ok: true, message: 'Connected via Google Apps Script.' });
-        } else {
-          runner[fnName](payloadObj);
-        }
-      });
+    if (!window.ClassMarkAPI) {
+      throw new Error('api.js failed to load. Ensure api.js is uploaded alongside index.html.');
     }
-
-    const gasUrl = overrideUrl || getActiveGasUrl();
-    if (!gasUrl) {
-      throw new Error('Google Apps Script Web App URL is not configured.');
-    }
-
-    const body = JSON.stringify({ action, ...(payloadObj || {}) });
-    const response = await fetch(gasUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body
-    });
-    const text = await response.text();
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      throw new Error('Unexpected response from Google Apps Script. Ensure Web App access is set to "Anyone".');
-    }
+    return window.ClassMarkAPI.call(action, payloadObj, overrideUrl);
   }
 
   async function fetchRemoteBootstrap(notifyUser = false) {
@@ -599,34 +553,39 @@
 
     try {
       const [cfgRes, recRes] = await Promise.all([
-        callBackend('getConfig').catch(() => null),
-        callBackend('listAllRecords').catch(() => null)
+        callBackend('getConfig'),
+        callBackend('listAllRecords')
       ]);
 
-      if (cfgRes && cfgRes.ok) {
-        if (cfgRes.masterSheetUrl) {
-          state.masterSheetUrl = cfgRes.masterSheetUrl;
-          saveJson(STORAGE_KEYS.MASTER_URL, state.masterSheetUrl);
-          updateMasterSheetLink();
-        }
-        if (cfgRes.hasConfig && cfgRes.config) {
-          const remoteTs = Number(cfgRes.config.updatedAt) || 0;
-          const localTs = Number(state.catalog.updatedAt) || 0;
-          if (localTs === 0 || remoteTs >= localTs) {
-            state.catalog = mergeCatalogDefaults(cfgRes.config);
-            saveJson(STORAGE_KEYS.CATALOG, state.catalog);
-            renderTeacherDropdowns();
-            selectAllVisibleSubjectsForCurrentClass(false);
-            updateTeacherExamMaxDisplay();
-            renderTeacherSubjectsGrid();
-            if (state.activeView === 'admin') {
-              renderAdminCatalogEditors();
-            }
+      if (!cfgRes || !cfgRes.ok) {
+        throw new Error((cfgRes && cfgRes.error) || 'Failed to read Master Config from Google Sheets.');
+      }
+      if (!recRes || !recRes.ok) {
+        throw new Error((recRes && recRes.error) || 'Failed to list records from Google Sheets.');
+      }
+
+      if (cfgRes.masterSheetUrl) {
+        state.masterSheetUrl = cfgRes.masterSheetUrl;
+        saveJson(STORAGE_KEYS.MASTER_URL, state.masterSheetUrl);
+        updateMasterSheetLink();
+      }
+      if (cfgRes.hasConfig && cfgRes.config) {
+        const remoteTs = Number(cfgRes.config.updatedAt) || 0;
+        const localTs = Number(state.catalog.updatedAt) || 0;
+        if (localTs === 0 || remoteTs >= localTs) {
+          state.catalog = mergeCatalogDefaults(cfgRes.config);
+          saveJson(STORAGE_KEYS.CATALOG, state.catalog);
+          renderTeacherDropdowns();
+          selectAllVisibleSubjectsForCurrentClass(false);
+          updateTeacherExamMaxDisplay();
+          renderTeacherSubjectsGrid();
+          if (state.activeView === 'admin') {
+            renderAdminCatalogEditors();
           }
         }
       }
 
-      if (recRes && recRes.ok && Array.isArray(recRes.records)) {
+      if (Array.isArray(recRes.records)) {
         state.remoteRecords = recRes.records.map((r) => ({
           ...r,
           id: buildRecordId(r.session, r.examType, r.className, r.section),
@@ -642,12 +601,12 @@
 
       updateHeaderStatus('connected');
       if (notifyUser) {
-        showSyncBanner('success', 'Refreshed Successfully', 'Loaded latest configuration and saved class sheets.', null);
+        showSyncBanner('success', 'Refreshed Successfully', 'Connected to Google Sheets & synced Master Config.', null);
       }
     } catch (err) {
       updateHeaderStatus('error');
       if (notifyUser) {
-        showSyncBanner('error', 'Refresh Failed', err.message || String(err), null);
+        showSyncBanner('error', 'Google Sheets Connection Error', err.message || String(err), null);
       }
     }
   }
@@ -1101,11 +1060,11 @@
     }));
 
     const sampleNames = [
-      { rollNo: '101', name: 'Aarav Sharma', basePct: 0.94, gradeSeq: ['A+', 'A+', 'A', 'A+'] },
-      { rollNo: '102', name: 'Ananya Verma', basePct: 0.82, gradeSeq: ['A', 'A', 'B+', 'A'] },
-      { rollNo: '103', name: 'Rohan Gupta', basePct: 0.94, gradeSeq: ['A+', 'A', 'A+', 'A'] },
-      { rollNo: '104', name: 'Priya Singh', basePct: 0.56, gradeSeq: ['B', 'B+', 'B', 'C'] },
-      { rollNo: '105', name: 'Kabir Patel', basePct: 0.28, gradeSeq: ['C', 'D', 'C', 'C'] }
+      { rollNo: '101', name: 'Aarav Sharma', basePct: 0.94, gradeSeq: ['A1', 'A1', 'A2', 'A1'] },
+      { rollNo: '102', name: 'Ananya Verma', basePct: 0.82, gradeSeq: ['A2', 'A2', 'B1', 'A2'] },
+      { rollNo: '103', name: 'Rohan Gupta', basePct: 0.94, gradeSeq: ['A1', 'A2', 'A1', 'A2'] },
+      { rollNo: '104', name: 'Priya Singh', basePct: 0.56, gradeSeq: ['B1', 'B2', 'B1', 'C1'] },
+      { rollNo: '105', name: 'Kabir Patel', basePct: 0.28, gradeSeq: ['C2', 'D', 'C2', 'C1'] }
     ];
 
     const students = sampleNames.map((s) => {
@@ -1281,20 +1240,26 @@
   }
 
   function computeOverallGradeFromSubjects(student, subjects) {
+    const options = state.catalog.gradeOnlyOptions && state.catalog.gradeOnlyOptions.length
+      ? state.catalog.gradeOnlyOptions
+      : DEFAULT_GRADE_ONLY_OPTIONS;
+    const totalLevels = options.length;
     let totalPts = 0;
     let count = 0;
+
     subjects.forEach((sub) => {
       if (student.absent && student.absent[sub.name]) return;
       const g = student.grades ? student.grades[sub.name] : '';
-      if (g && GRADE_POINTS[g]) {
-        totalPts += GRADE_POINTS[g];
+      const idx = options.indexOf(g);
+      if (idx >= 0) {
+        totalPts += (totalLevels - idx);
         count++;
       }
     });
     if (count === 0) return '-';
-    const avg = Math.round(totalPts / count);
-    const reverse = { 6: 'A+', 5: 'A', 4: 'B+', 3: 'B', 2: 'C', 1: 'D' };
-    return reverse[avg] || '-';
+    const avgPts = Math.round(totalPts / count);
+    const outIdx = Math.max(0, Math.min(totalLevels - 1, totalLevels - avgPts));
+    return options[outIdx] || '-';
   }
 
   function computeGrade(percentage, failedAnySubject, grading) {
@@ -1571,11 +1536,11 @@
 
   function applyGradeSelectTint(selectEl, val) {
     selectEl.classList.remove('grade-sel-high', 'grade-sel-mid', 'grade-sel-low');
-    if (val === 'A+' || val === 'A') {
+    if (val === 'A1' || val === 'A2' || val === 'A+' || val === 'A') {
       selectEl.classList.add('grade-sel-high');
-    } else if (val === 'B+' || val === 'B') {
+    } else if (val === 'B1' || val === 'B2' || val === 'B+' || val === 'B') {
       selectEl.classList.add('grade-sel-mid');
-    } else if (val === 'C' || val === 'D' || val === 'AB') {
+    } else if (val === 'C1' || val === 'C2' || val === 'C' || val === 'D' || val === 'AB') {
       selectEl.classList.add('grade-sel-low');
     }
   }
@@ -1626,12 +1591,12 @@
     if (exam.entryMode === 'grades') {
       const total = exam.students.length;
       const graded = exam.students.filter((s) => s.grade && s.grade !== '-').length;
-      const topGrades = exam.students.filter((s) => s.grade === 'A+' || s.grade === 'A').length;
+      const topGrades = exam.students.filter((s) => s.grade === 'A1' || s.grade === 'A2' || s.grade === 'A+' || s.grade === 'A').length;
 
       el.kpiLabel1.textContent = 'Students';
       el.kpiLabel2.textContent = 'Assessment Mode';
       el.kpiLabel3.textContent = 'Students Graded';
-      el.kpiLabel4.textContent = 'A+ / A Overall';
+      el.kpiLabel4.textContent = 'A1 / A2 Overall';
 
       el.kpiStudents.textContent = String(total);
       el.kpiAverage.textContent = 'Grades Only';
@@ -2158,6 +2123,14 @@
       renderAdminCatalogEditors();
     });
     renderGradeOnlyClassesToggle();
+    el.adminGradeOnlyOptionsInput.value = (state.catalog.gradeOnlyOptions || DEFAULT_GRADE_ONLY_OPTIONS).join(', ');
+    el.adminGradeOnlyOptionsInput.oninput = () => {
+      const parsed = el.adminGradeOnlyOptionsInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parsed.length > 0) {
+        state.catalog.gradeOnlyOptions = parsed;
+        persistCatalogLocally();
+      }
+    };
     renderGradingEditor();
   }
 
@@ -2514,6 +2487,12 @@
       state.catalog.defaultMaxMarks = defMax;
     }
 
+    const parsedGradeOpts = el.adminGradeOnlyOptionsInput.value
+      .split(',').map((s) => s.trim()).filter(Boolean);
+    if (parsedGradeOpts.length > 0) {
+      state.catalog.gradeOnlyOptions = parsedGradeOpts;
+    }
+
     el.gradingScaleEditor.querySelectorAll('input[data-idx]').forEach((input) => {
       const idx = Number(input.dataset.idx);
       const val = Number(input.value);
@@ -2565,9 +2544,10 @@
   // Admin Settings & Account Credentials
   // -------------------------
   function renderAdminSettingsTab() {
+    const activeUrl = getActiveGasUrl();
     const htmlUrl = String(HTML_CFG.GOOGLE_SCRIPT_URL || '').trim();
-    if (htmlUrl) {
-      el.htmlConfigNotice.textContent = `HTML Code Config detected: ${htmlUrl} (Entering a URL below overrides it for this browser).`;
+    if (activeUrl) {
+      el.htmlConfigNotice.textContent = `Active Google Script URL: ${activeUrl}${htmlUrl && !state.config.gasUrl ? ' (from index.html / api.js)' : ''}`;
       el.htmlConfigNotice.classList.remove('hidden');
     } else {
       el.htmlConfigNotice.classList.add('hidden');
@@ -2585,7 +2565,7 @@
   }
 
   async function testGasConnection() {
-    const url = el.gasUrlInput.value.trim() || String(HTML_CFG.GOOGLE_SCRIPT_URL || '').trim();
+    const url = el.gasUrlInput.value.trim() || getActiveGasUrl();
     if (!url && !isHostedInAppsScript()) {
       el.connectionTestMsg.textContent = 'Please paste your Google Apps Script Web App URL first.';
       el.connectionTestMsg.style.color = '#b91c1c';
@@ -2795,12 +2775,19 @@
         }))
       : base.subjects;
 
+    const rawGradeOpts = Array.isArray(saved.gradeOnlyOptions) && saved.gradeOnlyOptions.length
+      ? saved.gradeOnlyOptions
+      : base.gradeOnlyOptions;
+    const normalizedGradeOpts = rawGradeOpts.join(',') === 'A+,A,B+,B,C,D'
+      ? [...DEFAULT_GRADE_ONLY_OPTIONS]
+      : rawGradeOpts;
+
     return {
       sessions: Array.isArray(saved.sessions) && saved.sessions.length ? saved.sessions : base.sessions,
       examTypes: Array.isArray(saved.examTypes) && saved.examTypes.length ? saved.examTypes : base.examTypes,
       classes: Array.isArray(saved.classes) && saved.classes.length ? saved.classes : base.classes,
       gradeOnlyClasses: Array.isArray(saved.gradeOnlyClasses) ? saved.gradeOnlyClasses : base.gradeOnlyClasses,
-      gradeOnlyOptions: Array.isArray(saved.gradeOnlyOptions) && saved.gradeOnlyOptions.length ? saved.gradeOnlyOptions : base.gradeOnlyOptions,
+      gradeOnlyOptions: normalizedGradeOpts,
       defaultMaxMarks: Number(saved.defaultMaxMarks) > 0 ? Number(saved.defaultMaxMarks) : base.defaultMaxMarks,
       examDefaultMax: saved.examDefaultMax && typeof saved.examDefaultMax === 'object'
         ? { ...base.examDefaultMax, ...saved.examDefaultMax }
