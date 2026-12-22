@@ -712,9 +712,17 @@
   function selectAllVisibleSubjectsForCurrentClass(forceReset) {
     const cls = el.classSelect.value;
     const visible = getVisibleSubjectsForClass(cls);
+    const gradeOnly = isGradeOnlyClass(cls);
     if (forceReset || state.lastTeacherClass !== cls) {
       state.selectedTeacherSubjects = new Set(visible.map((s) => s.name));
       state.lastTeacherClass = cls;
+    }
+    if (gradeOnly) {
+      visible.forEach((s) => {
+        if (!Array.isArray(state.selectedTeacherComponents[s.name]) || state.selectedTeacherComponents[s.name].length === 0) {
+          state.selectedTeacherComponents[s.name] = ['Oral', 'Written'];
+        }
+      });
     }
   }
 
@@ -882,7 +890,7 @@
     subjects.forEach((sub) => {
       const comps = Array.isArray(sub.components) && sub.components.length > 0
         ? sub.components
-        : ['Grade'];
+        : ['Oral', 'Written'];
       comps.forEach((comp) => {
         cols.push({
           subjectName: sub.name,
@@ -892,6 +900,25 @@
       });
     });
     return cols;
+  }
+
+  function normalizeGradeOnlyExam(exam) {
+    if (!exam || exam.entryMode !== 'grades' || !Array.isArray(exam.subjects)) return;
+    exam.subjects.forEach((sub) => {
+      if (!Array.isArray(sub.components) || sub.components.length === 0 || (sub.components.length === 1 && sub.components[0] === 'Grade')) {
+        sub.components = ['Oral', 'Written'];
+        if (Array.isArray(exam.students)) {
+          exam.students.forEach((st) => {
+            if (st.grades && st.grades[sub.name] && !st.grades[`${sub.name}::Written`]) {
+              st.grades[`${sub.name}::Written`] = st.grades[sub.name];
+            }
+            if (st.absent && st.absent[sub.name] && !st.absent[`${sub.name}::Written`]) {
+              st.absent[`${sub.name}::Written`] = true;
+            }
+          });
+        }
+      }
+    });
   }
 
   function getCombinedRecords() {
@@ -998,6 +1025,7 @@
       if (!state.currentExam.entryMode) {
         state.currentExam.entryMode = isGradeOnlyClass(state.currentExam.className) ? 'grades' : 'marks';
       }
+      normalizeGradeOnlyExam(state.currentExam);
       state.editingContext = contextRole;
       syncTeacherControlsToExam(state.currentExam);
       openMarksStep();
@@ -1023,6 +1051,7 @@
       const loaded = res.record;
       loaded.id = buildRecordId(loaded.session, loaded.examType, loaded.className, loaded.section);
       loaded.entryMode = loaded.entryMode || (isGradeOnlyClass(loaded.className) ? 'grades' : 'marks');
+      normalizeGradeOnlyExam(loaded);
       loaded.students = (loaded.students || []).map((s) => ({
         uid: generateUid(),
         rollNo: s.rollNo,
@@ -1444,7 +1473,7 @@
       const th = document.createElement('th');
       th.textContent = sub.name;
       if (isGradeOnly) {
-        const comps = Array.isArray(sub.components) && sub.components.length ? sub.components : ['Grade'];
+        const comps = Array.isArray(sub.components) && sub.components.length ? sub.components : ['Oral', 'Written'];
         th.colSpan = comps.length;
       }
       headerRow.appendChild(th);
