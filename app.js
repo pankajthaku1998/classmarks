@@ -97,6 +97,7 @@
     editingContext: 'teacher',
     editingAdminExam: 'Mid-Term',
     selectedTeacherSubjects: new Set(),
+    selectedTeacherComponents: {},
     lastTeacherClass: '',
     currentExam: null,
     sortBy: 'roll',
@@ -134,6 +135,10 @@
     loadMatchedBtn: document.getElementById('loadMatchedBtn'),
     teacherSubjectsClassLabel: document.getElementById('teacherSubjectsClassLabel'),
     teacherSubjectsHint: document.getElementById('teacherSubjectsHint'),
+    gradeComponentPresetBar: document.getElementById('gradeComponentPresetBar'),
+    presetOralWrittenBtn: document.getElementById('presetOralWrittenBtn'),
+    presetOralOnlyBtn: document.getElementById('presetOralOnlyBtn'),
+    presetWrittenOnlyBtn: document.getElementById('presetWrittenOnlyBtn'),
     teacherSubjectsGrid: document.getElementById('teacherSubjectsGrid'),
     selectAllSubjectsBtn: document.getElementById('selectAllSubjectsBtn'),
     deselectAllSubjectsBtn: document.getElementById('deselectAllSubjectsBtn'),
@@ -307,6 +312,9 @@
       getVisibleSubjectsForClass(el.classSelect.value).forEach((s) => state.selectedTeacherSubjects.delete(s.name));
       renderTeacherSubjectsGrid();
     });
+    el.presetOralWrittenBtn.addEventListener('click', () => applyComponentsPreset(['Oral', 'Written']));
+    el.presetOralOnlyBtn.addEventListener('click', () => applyComponentsPreset(['Oral']));
+    el.presetWrittenOnlyBtn.addEventListener('click', () => applyComponentsPreset(['Written']));
     el.loadSampleBtn.addEventListener('click', loadSampleClass);
     el.setupForm.addEventListener('submit', handleSetupSubmit);
 
@@ -732,8 +740,9 @@
 
     el.teacherSubjectsClassLabel.textContent = selectedClass || 'Selected Class';
     el.teacherSubjectsHint.textContent = gradeOnly
-      ? `${selectedClass} uses Grade-Only assessment (no numeric marks).`
+      ? `${selectedClass} uses Grade-Only assessment (A1–D). Select Oral and/or Written under each subject.`
       : `Showing subjects for ${selectedClass} with ${selectedExam} max marks (A1–D grading below 33: No Grade).`;
+    el.gradeComponentPresetBar.classList.toggle('hidden', !gradeOnly);
 
     if (!visibleSubjects.length) {
       const msg = document.createElement('p');
@@ -747,36 +756,142 @@
       const examMax = getSubjectMaxForExam(sub, selectedExam);
       const isChecked = state.selectedTeacherSubjects.has(sub.name);
 
-      const card = document.createElement('label');
-      card.className = `subject-check-card${isChecked ? ' checked' : ''}`;
+      if (gradeOnly) {
+        const comps = getSelectedComponentsForSubject(sub.name);
+        const card = document.createElement('div');
+        card.className = `subject-card-stack${isChecked ? ' checked' : ''}`;
 
-      const left = document.createElement('span');
-      left.className = 'subject-check-left';
+        const top = document.createElement('label');
+        top.className = 'subject-card-top';
 
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = isChecked;
-      cb.addEventListener('change', () => {
-        if (cb.checked) {
-          state.selectedTeacherSubjects.add(sub.name);
-        } else {
-          state.selectedTeacherSubjects.delete(sub.name);
-        }
-        card.classList.toggle('checked', cb.checked);
-        el.setupError.classList.add('hidden');
-      });
+        const left = document.createElement('span');
+        left.className = 'subject-check-left';
 
-      const title = document.createElement('span');
-      title.textContent = sub.name;
-      left.append(cb, title);
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = isChecked;
+        cb.addEventListener('change', () => {
+          if (cb.checked) {
+            state.selectedTeacherSubjects.add(sub.name);
+            if (getSelectedComponentsForSubject(sub.name).length === 0) {
+              state.selectedTeacherComponents[sub.name] = ['Oral', 'Written'];
+            }
+          } else {
+            state.selectedTeacherSubjects.delete(sub.name);
+          }
+          renderTeacherSubjectsGrid();
+          el.setupError.classList.add('hidden');
+        });
 
-      const maxTag = document.createElement('span');
-      maxTag.className = 'subject-max-tag';
-      maxTag.textContent = gradeOnly ? 'Grade Only' : `Max: ${examMax}`;
+        const title = document.createElement('span');
+        title.textContent = sub.name;
+        left.append(cb, title);
 
-      card.append(left, maxTag);
-      el.teacherSubjectsGrid.appendChild(card);
+        const maxTag = document.createElement('span');
+        maxTag.className = 'subject-max-tag';
+        maxTag.textContent = 'Grade Only';
+        top.append(left, maxTag);
+
+        const compRow = document.createElement('div');
+        compRow.className = 'subject-comp-row';
+
+        ['Oral', 'Written'].forEach((compName) => {
+          const isCompOn = comps.includes(compName);
+          const compLbl = document.createElement('label');
+          compLbl.className = `comp-pill-check${isCompOn ? ' active' : ''}`;
+
+          const compCb = document.createElement('input');
+          compCb.type = 'checkbox';
+          compCb.checked = isCompOn;
+          compCb.addEventListener('change', () => {
+            const set = new Set(getSelectedComponentsForSubject(sub.name));
+            if (compCb.checked) {
+              set.add(compName);
+              state.selectedTeacherSubjects.add(sub.name);
+            } else {
+              set.delete(compName);
+            }
+            const order = ['Oral', 'Written'].filter((c) => set.has(c));
+            state.selectedTeacherComponents[sub.name] = order;
+            if (order.length === 0) {
+              state.selectedTeacherSubjects.delete(sub.name);
+            }
+            renderTeacherSubjectsGrid();
+            el.setupError.classList.add('hidden');
+          });
+
+          const compText = document.createElement('span');
+          compText.textContent = compName;
+          compLbl.append(compCb, compText);
+          compRow.appendChild(compLbl);
+        });
+
+        card.append(top, compRow);
+        el.teacherSubjectsGrid.appendChild(card);
+      } else {
+        const card = document.createElement('label');
+        card.className = `subject-check-card${isChecked ? ' checked' : ''}`;
+
+        const left = document.createElement('span');
+        left.className = 'subject-check-left';
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = isChecked;
+        cb.addEventListener('change', () => {
+          if (cb.checked) {
+            state.selectedTeacherSubjects.add(sub.name);
+          } else {
+            state.selectedTeacherSubjects.delete(sub.name);
+          }
+          card.classList.toggle('checked', cb.checked);
+          el.setupError.classList.add('hidden');
+        });
+
+        const title = document.createElement('span');
+        title.textContent = sub.name;
+        left.append(cb, title);
+
+        const maxTag = document.createElement('span');
+        maxTag.className = 'subject-max-tag';
+        maxTag.textContent = `Max: ${examMax}`;
+
+        card.append(left, maxTag);
+        el.teacherSubjectsGrid.appendChild(card);
+      }
     });
+  }
+
+  function getSelectedComponentsForSubject(subjectName) {
+    const val = state.selectedTeacherComponents[subjectName];
+    if (Array.isArray(val)) return val;
+    return ['Oral', 'Written'];
+  }
+
+  function applyComponentsPreset(components) {
+    getVisibleSubjectsForClass(el.classSelect.value).forEach((s) => {
+      state.selectedTeacherSubjects.add(s.name);
+      state.selectedTeacherComponents[s.name] = [...components];
+    });
+    renderTeacherSubjectsGrid();
+    el.setupError.classList.add('hidden');
+  }
+
+  function getGradeOnlyColumns(subjects) {
+    const cols = [];
+    subjects.forEach((sub) => {
+      const comps = Array.isArray(sub.components) && sub.components.length > 0
+        ? sub.components
+        : ['Grade'];
+      comps.forEach((comp) => {
+        cols.push({
+          subjectName: sub.name,
+          component: comp,
+          key: comp === 'Grade' ? sub.name : `${sub.name}::${comp}`
+        });
+      });
+    });
+    return cols;
   }
 
   function getCombinedRecords() {
@@ -943,6 +1058,13 @@
     el.studentCountInput.value = String(exam.students.length || 1);
     state.lastTeacherClass = exam.className;
     state.selectedTeacherSubjects = new Set(exam.subjects.map((s) => s.name));
+    if (exam.entryMode === 'grades') {
+      exam.subjects.forEach((s) => {
+        state.selectedTeacherComponents[s.name] = Array.isArray(s.components) && s.components.length
+          ? [...s.components]
+          : ['Oral', 'Written'];
+      });
+    }
     updateTeacherExamMaxDisplay();
     updateTargetPreview();
   }
@@ -973,13 +1095,22 @@
 
     const chosenSubjects = getVisibleSubjectsForClass(className)
       .filter((s) => state.selectedTeacherSubjects.has(s.name))
-      .map((s) => ({
-        name: s.name,
-        maxMarks: gradeOnly ? 0 : getSubjectMaxForExam(s, examType)
-      }));
+      .map((s) => {
+        if (gradeOnly) {
+          const comps = getSelectedComponentsForSubject(s.name);
+          return { name: s.name, maxMarks: 0, components: comps };
+        }
+        return { name: s.name, maxMarks: getSubjectMaxForExam(s, examType) };
+      });
 
     if (chosenSubjects.length === 0) {
       return showSetupError('Please select at least one subject for this class.');
+    }
+    if (gradeOnly) {
+      const emptyComp = chosenSubjects.find((s) => !s.components || s.components.length === 0);
+      if (emptyComp) {
+        return showSetupError(`Please select Oral and/or Written for ${emptyComp.name}.`);
+      }
     }
 
     const recordId = buildRecordId(session, examType, className, section);
@@ -1020,6 +1151,7 @@
 
   function preserveStudentRows(sourceStudents, targetCount, subjects) {
     const result = [];
+    const gradeCols = getGradeOnlyColumns(subjects);
     for (let i = 0; i < targetCount; i++) {
       const prev = sourceStudents[i];
       const marks = {};
@@ -1027,8 +1159,13 @@
       const absent = {};
       subjects.forEach((sub) => {
         marks[sub.name] = prev && prev.marks && prev.marks[sub.name] !== undefined ? prev.marks[sub.name] : '';
-        grades[sub.name] = prev && prev.grades && prev.grades[sub.name] !== undefined ? prev.grades[sub.name] : '';
         absent[sub.name] = Boolean(prev && prev.absent && prev.absent[sub.name]);
+      });
+      gradeCols.forEach((gc) => {
+        grades[gc.key] = prev && prev.grades && prev.grades[gc.key] !== undefined
+          ? prev.grades[gc.key]
+          : (prev && prev.grades && prev.grades[gc.subjectName] !== undefined ? prev.grades[gc.subjectName] : '');
+        absent[gc.key] = Boolean(prev && prev.absent && (prev.absent[gc.key] || prev.absent[gc.subjectName]));
       });
       result.push({
         uid: prev && prev.uid ? prev.uid : generateUid(),
@@ -1056,7 +1193,8 @@
     const gradeOnly = isGradeOnlyClass(selectedClass);
     const subjects = getVisibleSubjectsForClass(selectedClass).map((s) => ({
       name: s.name,
-      maxMarks: gradeOnly ? 0 : getSubjectMaxForExam(s, examType)
+      maxMarks: gradeOnly ? 0 : getSubjectMaxForExam(s, examType),
+      ...(gradeOnly ? { components: getSelectedComponentsForSubject(s.name).length ? getSelectedComponentsForSubject(s.name) : ['Oral', 'Written'] } : {})
     }));
 
     const sampleNames = [
@@ -1067,16 +1205,19 @@
       { rollNo: '105', name: 'Kabir Patel', basePct: 0.28, gradeSeq: ['C2', 'D', 'C2', 'C1'] }
     ];
 
+    const gradeCols = getGradeOnlyColumns(subjects);
     const students = sampleNames.map((s) => {
       const marks = {};
       const grades = {};
-      subjects.forEach((sub, idx) => {
-        if (gradeOnly) {
-          grades[sub.name] = s.gradeSeq[idx % s.gradeSeq.length];
-        } else {
+      if (gradeOnly) {
+        gradeCols.forEach((gc, idx) => {
+          grades[gc.key] = s.gradeSeq[idx % s.gradeSeq.length];
+        });
+      } else {
+        subjects.forEach((sub) => {
           marks[sub.name] = Math.round(sub.maxMarks * s.basePct);
-        }
-      });
+        });
+      }
       return {
         uid: generateUid(),
         rollNo: s.rollNo,
@@ -1244,12 +1385,17 @@
       ? state.catalog.gradeOnlyOptions
       : DEFAULT_GRADE_ONLY_OPTIONS;
     const totalLevels = options.length;
+    const gradeCols = getGradeOnlyColumns(subjects);
     let totalPts = 0;
     let count = 0;
 
-    subjects.forEach((sub) => {
-      if (student.absent && student.absent[sub.name]) return;
-      const g = student.grades ? student.grades[sub.name] : '';
+    gradeCols.forEach((gc) => {
+      if (student.absent && (student.absent[gc.key] || (gc.component === 'Grade' && student.absent[gc.subjectName]))) {
+        return;
+      }
+      const g = student.grades
+        ? (student.grades[gc.key] || (gc.component === 'Grade' ? student.grades[gc.subjectName] : ''))
+        : '';
       const idx = options.indexOf(g);
       if (idx >= 0) {
         totalPts += (totalLevels - idx);
@@ -1276,6 +1422,7 @@
     if (!exam) return;
     const isGradeOnly = exam.entryMode === 'grades';
     const gradeOptions = state.catalog.gradeOnlyOptions || DEFAULT_GRADE_ONLY_OPTIONS;
+    const gradeCols = isGradeOnly ? getGradeOnlyColumns(exam.subjects) : [];
 
     const thead = el.marksTableHead;
     thead.innerHTML = '';
@@ -1289,12 +1436,17 @@
       const th = document.createElement('th');
       th.textContent = col.text;
       if (col.cls) th.className = col.cls;
+      if (isGradeOnly) th.rowSpan = 2;
       headerRow.appendChild(th);
     });
 
     exam.subjects.forEach((sub) => {
       const th = document.createElement('th');
       th.textContent = sub.name;
+      if (isGradeOnly) {
+        const comps = Array.isArray(sub.components) && sub.components.length ? sub.components : ['Grade'];
+        th.colSpan = comps.length;
+      }
       headerRow.appendChild(th);
     });
 
@@ -1305,36 +1457,42 @@
     trailingHeaders.forEach((label, idx, arr) => {
       const th = document.createElement('th');
       th.textContent = label;
+      if (isGradeOnly) th.rowSpan = 2;
       if (idx === arr.length - 1) th.className = 'col-action no-print';
       headerRow.appendChild(th);
     });
 
     const maxRow = document.createElement('tr');
     maxRow.className = 'max-subrow';
-    const maxLead = document.createElement('th');
-    maxLead.colSpan = 3;
-    maxLead.textContent = isGradeOnly ? 'Assessment Mode' : 'Maximum Marks';
-    maxLead.style.textAlign = 'right';
-    maxRow.appendChild(maxLead);
 
-    let totalMax = 0;
-    exam.subjects.forEach((sub) => {
-      totalMax += Number(sub.maxMarks || 0);
-      const th = document.createElement('th');
-      th.textContent = isGradeOnly ? 'Grade Only' : `Max: ${sub.maxMarks}`;
-      maxRow.appendChild(th);
-    });
+    if (isGradeOnly) {
+      gradeCols.forEach((gc) => {
+        const th = document.createElement('th');
+        th.textContent = gc.component;
+        maxRow.appendChild(th);
+      });
+    } else {
+      const maxLead = document.createElement('th');
+      maxLead.colSpan = 3;
+      maxLead.textContent = 'Maximum Marks';
+      maxLead.style.textAlign = 'right';
+      maxRow.appendChild(maxLead);
 
-    const trailingSub = isGradeOnly
-      ? ['Overall', '']
-      : [totalMax, totalMax, '100%', 'A1–D', 'Rank', ''];
+      let totalMax = 0;
+      exam.subjects.forEach((sub) => {
+        totalMax += Number(sub.maxMarks || 0);
+        const th = document.createElement('th');
+        th.textContent = `Max: ${sub.maxMarks}`;
+        maxRow.appendChild(th);
+      });
 
-    trailingSub.forEach((val, idx, arr) => {
-      const th = document.createElement('th');
-      th.textContent = val;
-      if (idx === arr.length - 1) th.className = 'col-action no-print';
-      maxRow.appendChild(th);
-    });
+      [totalMax, totalMax, '100%', 'A1–D', 'Rank', ''].forEach((val, idx, arr) => {
+        const th = document.createElement('th');
+        th.textContent = val;
+        if (idx === arr.length - 1) th.className = 'col-action no-print';
+        maxRow.appendChild(th);
+      });
+    }
 
     thead.append(headerRow, maxRow);
 
@@ -1375,14 +1533,14 @@
       tdName.appendChild(nameInput);
       tr.appendChild(tdName);
 
-      exam.subjects.forEach((sub, subIdx) => {
-        const tdSub = document.createElement('td');
-        const isAbsent = Boolean(student.absent && student.absent[sub.name]);
+      if (isGradeOnly) {
+        gradeCols.forEach((gc, colIdx) => {
+          const tdSub = document.createElement('td');
+          const isAbsent = Boolean(student.absent && (student.absent[gc.key] || (gc.component === 'Grade' && student.absent[gc.subjectName])));
 
-        if (isGradeOnly) {
           const select = document.createElement('select');
           select.className = 'cell-input grade-select';
-          select.dataset.subIdx = String(subIdx);
+          select.dataset.colIdx = String(colIdx);
 
           const blankOpt = document.createElement('option');
           blankOpt.value = '';
@@ -1401,7 +1559,10 @@
           abOpt.textContent = 'AB (Absent)';
           select.appendChild(abOpt);
 
-          const currentVal = isAbsent ? 'AB' : (student.grades && student.grades[sub.name] ? student.grades[sub.name] : '');
+          const existingGrade = student.grades
+            ? (student.grades[gc.key] || (gc.component === 'Grade' ? student.grades[gc.subjectName] : ''))
+            : '';
+          const currentVal = isAbsent ? 'AB' : (existingGrade || '');
           select.value = currentVal;
           applyGradeSelectTint(select, currentVal);
 
@@ -1410,11 +1571,11 @@
             if (!student.grades) student.grades = {};
             if (!student.absent) student.absent = {};
             if (val === 'AB') {
-              student.absent[sub.name] = true;
-              student.grades[sub.name] = '';
+              student.absent[gc.key] = true;
+              student.grades[gc.key] = '';
             } else {
-              student.absent[sub.name] = false;
-              student.grades[sub.name] = val;
+              student.absent[gc.key] = false;
+              student.grades[gc.key] = val;
             }
             applyGradeSelectTint(select, val);
             recalculateAll();
@@ -1422,9 +1583,15 @@
             updateKpiCards();
           });
 
-          select.addEventListener('keydown', (e) => handleVerticalNav(e, `.grade-select[data-sub-idx="${subIdx}"]`));
+          select.addEventListener('keydown', (e) => handleVerticalNav(e, `.grade-select[data-col-idx="${colIdx}"]`));
           tdSub.appendChild(select);
-        } else {
+          tr.appendChild(tdSub);
+        });
+      } else {
+        exam.subjects.forEach((sub, subIdx) => {
+          const tdSub = document.createElement('td');
+          const isAbsent = Boolean(student.absent && student.absent[sub.name]);
+
           const wrap = document.createElement('div');
           wrap.className = 'mark-cell-wrap';
 
@@ -1486,10 +1653,9 @@
 
           wrap.append(input, abBtn);
           tdSub.appendChild(wrap);
-        }
-
-        tr.appendChild(tdSub);
-      });
+          tr.appendChild(tdSub);
+        });
+      }
 
       if (isGradeOnly) {
         const tdGrade = document.createElement('td');
@@ -1673,6 +1839,7 @@
     const exam = state.currentExam;
     if (!exam) return;
 
+    const gradeCols = exam.entryMode === 'grades' ? getGradeOnlyColumns(exam.subjects) : [];
     for (let i = 0; i < countToAdd; i++) {
       const nextNum = exam.students.length + 1;
       const marks = {};
@@ -1680,8 +1847,11 @@
       const absent = {};
       exam.subjects.forEach((s) => {
         marks[s.name] = '';
-        grades[s.name] = '';
         absent[s.name] = false;
+      });
+      gradeCols.forEach((gc) => {
+        grades[gc.key] = '';
+        absent[gc.key] = false;
       });
 
       exam.students.push({
@@ -2701,8 +2871,13 @@
 
     recalculateAll();
     const isGradeOnly = exam.entryMode === 'grades';
+    const gradeCols = isGradeOnly ? getGradeOnlyColumns(exam.subjects) : [];
     const headers = isGradeOnly
-      ? ['Session', 'Exam Type', 'Class', 'Section', 'Roll No', 'Student Name', ...exam.subjects.map((s) => s.name), 'Overall Grade']
+      ? [
+          'Session', 'Exam Type', 'Class', 'Section', 'Roll No', 'Student Name',
+          ...gradeCols.map((gc) => gc.component === 'Grade' ? gc.subjectName : `${gc.subjectName} (${gc.component})`),
+          'Overall Grade'
+        ]
       : [
           'Session', 'Exam Type', 'Class', 'Section', 'Roll No', 'Student Name',
           ...exam.subjects.map((s) => `${s.name} (Max ${s.maxMarks})`),
@@ -2720,9 +2895,9 @@
             exam.section || '-',
             st.rollNo || String(idx + 1),
             st.name || `Student ${idx + 1}`,
-            ...exam.subjects.map((sub) => {
-              if (st.absent && st.absent[sub.name]) return 'AB';
-              return (st.grades && st.grades[sub.name]) ? st.grades[sub.name] : '-';
+            ...gradeCols.map((gc) => {
+              if (st.absent && (st.absent[gc.key] || (gc.component === 'Grade' && st.absent[gc.subjectName]))) return 'AB';
+              return (st.grades && (st.grades[gc.key] || (gc.component === 'Grade' ? st.grades[gc.subjectName] : ''))) || '-';
             }),
             st.grade
           ]
