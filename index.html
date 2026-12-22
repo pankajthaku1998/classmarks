@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassMark — Teacher &amp; Admin Marks Portal</title>
+  <link rel="stylesheet" href="styles.css" />
+
+  <!--
+    OPTIONAL DIRECT HTML CONFIGURATION:
+    You can paste your Google Apps Script Web App URL directly below
+    OR configure it anytime inside the Admin Dashboard.
+  -->
+  <script>
+    window.CLASSMARK_CONFIG = {
+      GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx55V5tFpl8nx6EjMslyOs86g-RtKTClSGOIUD9pGCpmBfMJFfAHLdlOktPAU9CE9HkPA/exec'
+    };
+  </script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="app-header no-print">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">CM</div>
+        <div>
+          <h1>ClassMark</h1>
+          <p class="brand-subtitle">TechCraft by Pankaj Thakur</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div id="sheetStatusBadge" class="status-pill status-unconfigured" title="Google Sheets sync status">
+          <span class="status-dot"></span>
+          <span id="sheetStatusText">Google Sheets: Not Connected</span>
+        </div>
+
+        <button type="button" id="navTeacherBtn" class="btn btn-ghost btn-nav-active">Teacher Portal</button>
+        <button type="button" id="navAdminBtn" class="btn btn-ghost">Admin Login</button>
+        <button type="button" id="adminLogoutBtn" class="btn btn-danger-outline hidden">Logout Admin</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Background Sync Banner -->
+    <div id="syncToast" class="sync-banner hidden no-print" role="status" aria-live="polite">
+      <div class="sync-banner-content">
+        <span id="syncBannerIcon" class="sync-spinner" aria-hidden="true"></span>
+        <div>
+          <strong id="syncBannerTitle">Syncing...</strong>
+          <p id="syncBannerMessage" class="sync-banner-msg"></p>
+        </div>
+      </div>
+      <div class="sync-banner-actions">
+        <a id="syncSheetLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary hidden">Open Google Sheet</a>
+        <button type="button" id="dismissSyncBannerBtn" class="btn btn-sm btn-ghost">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- TEACHER VIEW: STEP 1 (COMFORTABLE SETUP + EDIT)       -->
+    <!-- ===================================================== -->
+    <section id="setupSection" class="card setup-card">
+      <!-- Quick Edit Existing Class Bar -->
+      <div class="quick-edit-bar">
+        <div class="quick-edit-text">
+          <strong>Edit Already Saved Class</strong>
+          <span class="muted small">Pick a previously saved class to update marks or grades right away.</span>
+        </div>
+        <div class="quick-edit-controls">
+          <select id="teacherSavedDropdown" aria-label="Select saved class to edit">
+            <option value="">-- Select Saved Session / Exam / Class --</option>
+          </select>
+          <button type="button" id="loadSelectedRecordBtn" class="btn btn-secondary">Load &amp; Edit</button>
+          <button type="button" id="refreshTeacherListBtn" class="btn btn-outline" title="Refresh saved classes">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card-header">
+        <div>
+          <span class="step-badge">Step 1 of 2 &bull; Choose Class &amp; Exam</span>
+          <h2>Class &amp; Exam Setup</h2>
+          <p class="muted">Select your session, exam, class, and student count. Subjects and assessment mode adjust automatically.</p>
+        </div>
+        <button type="button" id="loadSampleBtn" class="btn btn-ghost btn-sm">Try Sample Class</button>
+      </div>
+
+      <form id="setupForm" novalidate>
+        <div class="form-grid">
+          <!-- Session -->
+          <div class="form-group">
+            <label for="sessionSelect">1. Academic Session <span class="req">*</span></label>
+            <select id="sessionSelect" required></select>
+          </div>
+
+          <!-- Exam Type -->
+          <div class="form-group">
+            <label for="examSelect">2. Exam Type <span class="req">*</span></label>
+            <select id="examSelect" required></select>
+          </div>
+
+          <!-- Class -->
+          <div class="form-group">
+            <label for="classSelect">3. Class <span class="req">*</span></label>
+            <select id="classSelect" required></select>
+          </div>
+
+          <!-- Section -->
+          <div class="form-group">
+            <label for="sectionSelect">4. Section</label>
+            <select id="sectionSelect">
+              <option value="A" selected>Section A</option>
+              <option value="B">Section B</option>
+              <option value="C">Section C</option>
+              <option value="D">Section D</option>
+              <option value="E">Section E</option>
+              <option value="">No Section</option>
+            </select>
+          </div>
+
+          <!-- Number of Students -->
+          <div class="form-group">
+            <label for="studentCountInput">5. Number of Students <span class="req">*</span></label>
+            <input type="number" id="studentCountInput" min="1" max="300" value="10" required />
+          </div>
+
+          <!-- Assessment Mode / Exam Max Marks Display -->
+          <div class="form-group">
+            <label>Assessment Mode</label>
+            <div class="readonly-pill" id="teacherExamMaxDisplay">Grades Only (No Marks)</div>
+          </div>
+        </div>
+
+        <!-- Existing Record Detection Banner -->
+        <div id="existingMatchNotice" class="match-notice hidden">
+          <div>
+            <strong>Saved data already exists</strong> for this Class &amp; Exam!
+            <span id="existingMatchSource" class="muted small"></span>
+          </div>
+          <button type="button" id="loadMatchedBtn" class="btn btn-secondary btn-sm">Open Saved Data to Edit</button>
+        </div>
+
+        <!-- Class-Filtered Subjects Selection -->
+        <div class="subjects-panel">
+          <div class="subjects-header">
+            <div>
+              <label>Subjects for <span id="teacherSubjectsClassLabel">Selected Class</span> <span class="req">*</span></label>
+              <p class="muted small" id="teacherSubjectsHint">Subjects are shown automatically for your selected class.</p>
+            </div>
+            <div class="inline-btn-group">
+              <button type="button" id="selectAllSubjectsBtn" class="btn btn-outline btn-sm">Select All</button>
+              <button type="button" id="deselectAllSubjectsBtn" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <div id="teacherSubjectsGrid" class="teacher-subjects-grid" aria-live="polite"></div>
+          <p id="setupError" class="error-text hidden" role="alert"></p>
+        </div>
+
+        <div class="setup-footer">
+          <div class="sheet-preview-pill">
+            <span>Ready to enter:</span>
+            <strong id="teacherSelectionSummary">Class 10 (A) &bull; Mid-Term &bull; 2026-2027</strong>
+          </div>
+          <button type="submit" id="openEntryFormBtn" class="btn btn-primary btn-lg">Open Entry Sheet &rarr;</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- SHARED STEP 2: COMFORTABLE ENTRY & RESULTS SHEET      -->
+    <!-- ===================================================== -->
+    <section id="marksSection" class="card marks-card hidden">
+      <div class="print-only print-header">
+        <h2 id="printTitle">Class Result Sheet</h2>
+        <p id="printSubtitle"></p>
+      </div>
+
+      <div class="marks-topbar no-print">
+        <div class="marks-context">
+          <button type="button" id="backFromMarksBtn" class="btn btn-outline btn-sm">&larr; Back</button>
+          <div>
+            <span id="marksModeBadge" class="step-badge">Step 2 of 2</span>
+            <h2 id="marksHeaderTitle">Mid-Term — Class 10 (Section A)</h2>
+            <p id="marksHeaderMeta" class="muted small"></p>
+          </div>
+        </div>
+
+        <div class="marks-actions">
+          <button type="button" id="addRowBtn" class="btn btn-outline btn-sm">+ 1 Student</button>
+          <button type="button" id="addFiveRowsBtn" class="btn btn-outline btn-sm">+ 5 Students</button>
+          <button type="button" id="toggleSortBtn" class="btn btn-outline btn-sm" data-sort="roll">Sort: Roll No.</button>
+          <button type="button" id="exportCsvBtn" class="btn btn-outline btn-sm">Export CSV</button>
+          <button type="button" id="printSheetBtn" class="btn btn-outline btn-sm">Print</button>
+          <button type="button" id="saveMarksBtn" class="btn btn-primary">Save &amp; Sync</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label" id="kpiLabel1">Students</span>
+          <strong id="kpiStudents" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="kpiLabel2">Class Average</span>
+          <strong id="kpiAverage" class="kpi-value">0.00%</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="kpiLabel3">Highest Percentage</span>
+          <strong id="kpiHighest" class="kpi-value">0.00%</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label" id="kpiLabel4">Graded (D+) / Below D</span>
+          <strong id="kpiPassFail" class="kpi-value">0 / 0</strong>
+        </div>
+      </div>
+
+      <div class="table-toolbar no-print">
+        <div class="table-search-wrap">
+          <input type="text" id="studentSearchInput" placeholder="Quick find student by name or roll no..." aria-label="Search student in table" />
+        </div>
+        <div class="table-help-right">
+          <span id="tableTipText" class="muted small">Tip: Press <kbd>Enter</kbd> or <kbd>&darr;</kbd> to move down to the next student.</span>
+          <span id="lastSavedLabel" class="muted small"></span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="marksTable" class="marks-table">
+          <thead id="marksTableHead"></thead>
+          <tbody id="marksTableBody"></tbody>
+        </table>
+      </div>
+
+      <p id="marksValidationError" class="error-text hidden no-print" role="alert"></p>
+
+      <!-- Comfortable Sticky Bottom Save Bar -->
+      <div class="marks-bottom-bar no-print">
+        <span class="muted small" id="bottomRowCountLabel">0 students listed</span>
+        <div class="inline-btn-group">
+          <button type="button" id="addRowBottomBtn" class="btn btn-outline btn-sm">+ Add Student</button>
+          <button type="button" id="saveMarksBottomBtn" class="btn btn-primary btn-lg">Save &amp; Sync Data</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- ADMIN DASHBOARD                                       -->
+    <!-- ===================================================== -->
+    <section id="adminSection" class="card admin-card hidden no-print">
+      <div class="admin-header">
+        <div>
+          <span class="step-badge badge-admin">Admin Dashboard</span>
+          <h2>Portal Administration</h2>
+          <p class="muted small">Signed in as <strong id="adminCurrentIdLabel">admin</strong> &bull; View &amp; edit all entered marks/grades, manage subjects, exam types, max marks, and Google Sheets.</p>
+        </div>
+        <div class="admin-header-actions">
+          <button type="button" id="adminSyncFromSheetsBtn" class="btn btn-outline btn-sm">Fetch All from Google Sheets</button>
+          <button type="button" id="adminOpenTeacherBtn" class="btn btn-ghost btn-sm">Switch to Teacher View</button>
+        </div>
+      </div>
+
+      <div class="admin-tabs" role="tablist">
+        <button type="button" class="admin-tab active" data-admin-tab="records" role="tab" aria-selected="true">
+          Entered Marks &amp; Records
+        </button>
+        <button type="button" class="admin-tab" data-admin-tab="catalog" role="tab" aria-selected="false">
+          Subjects, Exam Types &amp; Max Marks
+        </button>
+        <button type="button" class="admin-tab" data-admin-tab="settings" role="tab" aria-selected="false">
+          Google Sheets &amp; Admin Account
+        </button>
+      </div>
+
+      <!-- TAB 1: ENTERED MARKS & RECORDS -->
+      <div id="adminTabRecords" class="admin-tab-panel">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Class Sheets</span>
+            <strong id="adminKpiClasses" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Synced in Google Sheets</span>
+            <strong id="adminKpiSynced" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Total Student Entries</span>
+            <strong id="adminKpiStudents" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Configured Subjects</span>
+            <strong id="adminKpiSubjects" class="kpi-value">0</strong>
+          </div>
+        </div>
+
+        <div class="admin-filters">
+          <select id="adminFilterSession" aria-label="Filter by session">
+            <option value="">All Sessions</option>
+          </select>
+          <select id="adminFilterExam" aria-label="Filter by exam type">
+            <option value="">All Exam Types</option>
+          </select>
+          <input type="text" id="adminSearchInput" placeholder="Search class, section, or student name..." />
+        </div>
+
+        <div class="table-wrap">
+          <table class="admin-records-table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Exam Type</th>
+                <th>Class &amp; Section</th>
+                <th>Students</th>
+                <th>Summary / Avg</th>
+                <th>Storage / Sheet Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="adminRecordsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 2: SUBJECTS, CLASS VISIBILITY, EXAM-WISE MAX MARKS & GRADING -->
+      <div id="adminTabCatalog" class="admin-tab-panel hidden">
+        <div class="admin-subcard admin-subcard-wide">
+          <div class="subcard-head">
+            <h3>Subjects, Class Visibility &amp; Exam-Wise Maximum Marks</h3>
+            <p class="muted small">
+              Control which classes see each subject (e.g., <strong>Hindi, English, Maths</strong> for Nursery–UKG;
+              <strong>EVS</strong> for Class 1–2; <strong>Sanskrit</strong> from Class 5 onwards) and set exam-wise max marks.
+            </p>
+          </div>
+
+          <div class="add-row-form">
+            <input type="text" id="adminNewSubjectName" placeholder="Subject name (e.g. EVS, Sanskrit, Physics)" />
+            <select id="adminNewSubjectScope" aria-label="Initial class visibility">
+              <option value="all">Visible to: All Classes</option>
+              <option value="nurseryToUkg">Visible to: Nursery – UKG</option>
+              <option value="1to2">Visible to: Class 1 – 2</option>
+              <option value="3to12">Visible to: Class 3 – 12</option>
+              <option value="5plus">Visible to: Class 5 Onwards (5–12)</option>
+            </select>
+            <button type="button" id="adminAddSubjectBtn" class="btn btn-primary btn-sm">Add Subject</button>
+          </div>
+
+          <div class="exam-max-toolbar">
+            <div class="exam-max-select-group">
+              <label for="adminEditingExamSelect">Editing Max Marks for Exam (Class 3–12):</label>
+              <select id="adminEditingExamSelect"></select>
+            </div>
+            <div class="exam-max-bulk-group">
+              <label for="adminBulkExamMaxInput">Set all subjects in this exam to:</label>
+              <input type="number" id="adminBulkExamMaxInput" min="1" max="1000" value="50" class="input-compact" />
+              <button type="button" id="adminApplyBulkExamMaxBtn" class="btn btn-outline btn-sm">Apply to Exam</button>
+            </div>
+          </div>
+
+          <div id="adminSubjectsList" class="admin-subjects-matrix"></div>
+        </div>
+
+        <div class="admin-catalog-grid">
+          <!-- Exam Types -->
+          <div class="admin-subcard">
+            <div class="subcard-head">
+              <h3>Exam Types &amp; Default Exam Max Marks</h3>
+              <p class="muted small">Add exam types and set each exam's default maximum marks (for Classes 3–12).</p>
+            </div>
+
+            <div class="add-row-form">
+              <input type="text" id="adminNewExamInput" placeholder="Exam type (e.g. Unit Test 2)" />
+              <input type="number" id="adminNewExamDefaultMax" min="1" max="1000" value="50" placeholder="Max" class="input-compact" />
+              <button type="button" id="adminAddExamBtn" class="btn btn-primary btn-sm">Add Exam</button>
+            </div>
+
+            <div id="adminExamsList" class="admin-item-list"></div>
+          </div>
+
+          <!-- Sessions & Classes + Grade-Only Classes -->
+          <div class="admin-subcard">
+            <div class="subcard-head">
+              <h3>Sessions, Classes &amp; Grade-Only Mode</h3>
+              <p class="muted small">Manage academic sessions, classes, and toggle which classes use Grade-Only (No Marks).</p>
+            </div>
+
+            <div class="add-row-form">
+              <input type="text" id="adminNewSessionInput" placeholder="Session (e.g. 2027-2028)" />
+              <button type="button" id="adminAddSessionBtn" class="btn btn-secondary btn-sm">Add Session</button>
+            </div>
+            <div id="adminSessionsList" class="chip-manage-list"></div>
+
+            <hr class="divider" />
+
+            <div class="add-row-form">
+              <input type="text" id="adminNewClassInput" placeholder="Class (e.g. Class 12)" />
+              <button type="button" id="adminAddClassBtn" class="btn btn-secondary btn-sm">Add Class</button>
+            </div>
+            <div id="adminClassesList" class="chip-manage-list"></div>
+
+            <hr class="divider" />
+
+            <div>
+              <label class="small">Grade-Only Classes (No Marks — click to toggle):</label>
+              <div id="adminGradeOnlyClassesList" class="chip-manage-list" style="margin-top: 6px;"></div>
+            </div>
+          </div>
+
+          <!-- Grading Scale (Class 3 to 12) -->
+          <div class="admin-subcard admin-subcard-wide">
+            <div class="subcard-head">
+              <h3>Class 3–12 Grading Scale &amp; Fallback Max Marks</h3>
+              <p class="muted small">Default scale: 90–100 A1, 80–89 A2, 70–79 B1, 60–69 B2, 50–59 C1, 40–49 C2, 33–39 D, below 33: No Grade.</p>
+            </div>
+
+            <div class="form-group" style="max-width: 280px;">
+              <label for="adminDefaultMaxInput">Fallback Maximum Marks</label>
+              <input type="number" id="adminDefaultMaxInput" min="1" max="1000" value="100" />
+            </div>
+
+            <div id="gradingScaleEditor" class="grading-grid"></div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="requireSubjectPassCheckbox" />
+              <span>Assign <strong>No Grade</strong> if student scores below minimum passing percentage in any single subject</span>
+            </label>
+
+            <div class="inline-btn-group">
+              <button type="button" id="resetGradingBtn" class="btn btn-ghost btn-sm">Reset A1–D Default Scale</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-save-bar">
+          <span id="adminCatalogStatus" class="muted small"></span>
+          <div class="inline-btn-group">
+            <a id="adminMasterSheetLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm hidden">Open Master Sheet</a>
+            <button type="button" id="adminSaveCatalogBtn" class="btn btn-primary">Save &amp; Publish to Master Sheet</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: GOOGLE SHEETS CONNECTION & ADMIN CREDENTIALS -->
+      <div id="adminTabSettings" class="admin-tab-panel hidden">
+        <div class="admin-catalog-grid">
+          <div class="admin-subcard">
+            <div class="subcard-head">
+              <h3>Google Sheets Connection</h3>
+              <p class="muted small">Connect your Google Apps Script Web App URL here (or set <code>GOOGLE_SCRIPT_URL</code> in <code>index.html</code>).</p>
+            </div>
+
+            <div id="htmlConfigNotice" class="info-box hidden"></div>
+
+            <div class="form-group">
+              <label for="gasUrlInput">Google Apps Script Web App URL</label>
+              <div class="inline-action-row">
+                <input
+                  type="url"
+                  id="gasUrlInput"
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  autocomplete="off"
+                />
+                <button type="button" id="testConnectionBtn" class="btn btn-outline btn-sm">Test</button>
+              </div>
+              <p id="connectionTestMsg" class="small muted"></p>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="autoSyncCheckbox" checked />
+              <span>Automatically sync marks to Google Sheets in background on Save</span>
+            </label>
+
+            <div>
+              <button type="button" id="saveSheetsConfigBtn" class="btn btn-primary btn-sm">Save Google Sheet Connection</button>
+            </div>
+
+            <details class="setup-guide">
+              <summary>How to deploy Google Apps Script (2-minute setup)</summary>
+              <ol>
+                <li>Open <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer">script.google.com</a> and create a <strong>New project</strong>.</li>
+                <li>Replace <code>Code.gs</code> with the contents of <code>google-apps-script/Code.gs</code>.</li>
+                <li>Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong>.</li>
+                <li>Set <strong>Execute as</strong>: <code>Me</code> and <strong>Who has access</strong>: <code>Anyone</code>.</li>
+                <li>Deploy, authorize permissions, copy the <code>/exec</code> URL, and paste it above (or inside <code>window.CLASSMARK_CONFIG.GOOGLE_SCRIPT_URL</code> in <code>index.html</code>).</li>
+              </ol>
+            </details>
+          </div>
+
+          <div class="admin-subcard">
+            <div class="subcard-head">
+              <h3>Admin Login Credentials</h3>
+              <p class="muted small">Update your Admin ID and Password used to access this dashboard.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="adminCurrentPasswordInput">Current Password</label>
+              <input type="password" id="adminCurrentPasswordInput" autocomplete="current-password" placeholder="Enter current password" />
+            </div>
+
+            <div class="form-group">
+              <label for="adminNewIdInput">Admin ID</label>
+              <input type="text" id="adminNewIdInput" autocomplete="username" placeholder="e.g. admin" />
+            </div>
+
+            <div class="form-group">
+              <label for="adminNewPasswordInput">New Password</label>
+              <input type="password" id="adminNewPasswordInput" autocomplete="new-password" placeholder="Enter new password" />
+            </div>
+
+            <div class="form-group">
+              <label for="adminConfirmPasswordInput">Confirm New Password</label>
+              <input type="password" id="adminConfirmPasswordInput" autocomplete="new-password" placeholder="Re-enter new password" />
+            </div>
+
+            <p id="adminCredsMsg" class="small hidden"></p>
+            <div>
+              <button type="button" id="saveAdminCredsBtn" class="btn btn-secondary btn-sm">Update Admin Credentials</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer no-print">
+    <p>&copy; Copyright Reserved TechCraft by Pankaj</p>
+  </footer>
+
+  <!-- ADMIN LOGIN MODAL -->
+  <div id="adminLoginModal" class="modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle">
+    <div class="modal-backdrop" data-close-modal="adminLoginModal"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="adminLoginTitle">Admin Login</h3>
+        <button type="button" class="icon-close" data-close-modal="adminLoginModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="adminLoginForm" class="modal-body" novalidate>
+        <p class="muted small">Sign in with your Admin ID and Password to view/edit all entered marks, manage subjects, exam types, maximum marks, and Google Sheets connection.</p>
+
+        <div class="form-group">
+          <label for="loginAdminId">Admin ID</label>
+          <input type="text" id="loginAdminId" required autocomplete="username" placeholder="Enter Admin ID" />
+        </div>
+
+        <div class="form-group">
+          <label for="loginAdminPassword">Password</label>
+          <input type="password" id="loginAdminPassword" required autocomplete="current-password" placeholder="Enter Password" />
+        </div>
+
+        <div id="loginGasUrlGroup" class="form-group hidden">
+          <label for="loginGasUrlInput">Google Apps Script Web App URL (First-Time Connection)</label>
+          <input type="url" id="loginGasUrlInput" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+          <small class="field-hint">Admin ID and Password are verified securely against your Google Apps Script backend.</small>
+        </div>
+
+        <p id="adminLoginError" class="error-text hidden" role="alert"></p>
+
+        <div class="modal-footer modal-footer-inline">
+          <button type="button" class="btn btn-ghost" data-close-modal="adminLoginModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Sign In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</body>
+</html>
